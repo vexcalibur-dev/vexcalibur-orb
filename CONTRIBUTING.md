@@ -63,6 +63,10 @@ mise trust
 mise lock --platform linux-x64 --platform macos-x64 --platform macos-arm64
 ```
 
+The workflows set up Python separately. When you change the Python version, set
+every `python-version` input under `.github/workflows/` to the same version.
+The tests compare each of those inputs with `.tool-versions`.
+
 [`scripts/install-asdf-plugins.sh`](scripts/install-asdf-plugins.sh) pins the
 asdf plugin commits separately. Update a plugin reference only after reviewing
 the intended upstream revision; do not use `asdf plugin update --all`.
@@ -72,9 +76,30 @@ the intended upstream revision; do not use `asdf plugin update --all`.
 Renovate groups Python requirements and GitHub Actions updates, but every update
 stays open for review. It does not update CircleCI dependencies or developer
 tool versions because those pins are repeated with checksums, image digests, or
-committed Mise metadata. Use [Update development tools](#update-development-tools)
-and [Update the CircleCI CLI pins](#update-the-circleci-cli-pins) so each
-coordinated change stays complete.
+committed Mise metadata. That includes the workflows' `python-version` inputs,
+which must match `.tool-versions`. Use
+[Update development tools](#update-development-tools) and
+[Update the CircleCI CLI pins](#update-the-circleci-cli-pins) so each
+coordinated change stays complete. Renovate does update the Mise release that
+CI installs, which isn't one of those pinned tools.
+
+Renovate titles GitHub Actions updates `ci(deps):` and Python requirement
+updates `build(deps-dev):`. These updates change only CI and development
+tooling, so they use types that don't
+[publish an Orb release](docs/how-to/publish-orb.md#release-a-production-version)
+when they merge. Renovate's default `chore(deps):` subject would publish a
+patch.
+
+Renovate reads an action's version only from a comment on the same line as its
+commit pin:
+
+```yaml
+uses: owner/action@<full commit SHA> # v1.2.3
+```
+
+It skips a pin whose version comment sits on the line above, so that action
+never gets updates. The repository tests require a full `# vMAJOR.MINOR.PATCH`
+comment on the same line as every workflow pin.
 
 Renovate waits five days before it creates a branch for a normal dependency
 update. It requires a registry release timestamp and keeps younger releases out
