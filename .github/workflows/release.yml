@@ -78,7 +78,7 @@ jobs:
         # actions/setup-python v6.3.0
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
-          python-version: "3.14.5"
+          python-version: "3.14.11"
 
       - name: Determine release tag
         id: release
@@ -622,7 +622,7 @@ jobs:
         # actions/setup-python v6.3.0
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
-          python-version: "3.14.5"
+          python-version: "3.14.11"
 
       - name: Install CircleCI CLI
         working-directory: release-tooling

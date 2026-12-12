@@ -105,10 +105,10 @@ python -m unittest discover -s tests
 scripts/validate-circleci.sh
 ```
 
-The checks should exit with status `0`. The last command packs the Orb, resolves
-both CircleCI configurations, verifies the pinned pack executors, rejects
-CircleCI publishing credentials and jobs, and validates the packed and
-processed configurations.
+The checks should exit with status `0`. The last command packs and validates
+the Orb, then validates and resolves both CircleCI configurations. It checks the
+resolved configurations for the pinned pack executors and rejects CircleCI
+publishing credentials and jobs.
 
 ## Documentation
 

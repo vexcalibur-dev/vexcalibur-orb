@@ -215,9 +215,10 @@ python -m unittest discover -s tests
 scripts/validate-circleci.sh
 ```
 
-The commands should exit with status `0`. The CircleCI validator packs the Orb,
-validates both source and processed configurations, and confirms that neither
-CircleCI configuration contains the publishing context or a publication job.
+The commands should exit with status `0`. The CircleCI validator packs and
+validates the Orb, validates both source configurations, and confirms that
+neither processed CircleCI configuration contains the publishing context or a
+publication job.
 
 ## Publish a development version
 

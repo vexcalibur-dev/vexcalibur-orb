@@ -22,9 +22,12 @@ processed_inline_config="$tmp_dir/test-deploy-processed.yml"
 circleci orb pack --skip-update-check src > "$packed_orb"
 circleci orb validate --skip-update-check "$packed_orb"
 circleci config validate --skip-update-check .circleci/config.yml
+# `config process` compiles to a version 2 config, which CircleCI no longer
+# accepts as input, so the compiled output isn't passed to `config validate`.
+# Processing fails on a compilation error, and the policy checks below inspect
+# the compiled output.
 circleci config process --skip-update-check .circleci/config.yml \
   > "$processed_setup_config"
-circleci config validate --skip-update-check "$processed_setup_config"
 
 "$python_bin" - "$packed_orb" .circleci/config.yml .circleci/test-deploy.yml "$inline_config" <<'PY'
 from __future__ import annotations
@@ -73,7 +76,6 @@ PY
 circleci config validate --skip-update-check "$inline_config"
 circleci config process --skip-update-check "$inline_config" \
   > "$processed_inline_config"
-circleci config validate --skip-update-check "$processed_inline_config"
 
 "$python_bin" - \
   "$processed_setup_config" \
