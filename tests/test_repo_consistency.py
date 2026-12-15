@@ -28,6 +28,12 @@ PACKAGE_SPEC_FILES = [
 ]
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 GITHUB_ACTION_SHA_PATTERN = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+WORKFLOW_USES_LINE_PATTERN = re.compile(r"^\s*(?:-\s+)?uses\s*:")
+# Deliberately stricter than Renovate: one space before the comment and a full
+# vMAJOR.MINOR.PATCH tag. No workflow uses local or docker:// actions.
+RENOVATE_TRACKED_PIN_PATTERN = re.compile(
+    r"^\s*(?:- )?uses: [^@\s]+@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$"
+)
 CIRCLECI_CLI_VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 EXACT_ORB_REFERENCE_PATTERN = re.compile(
     r"^[a-z0-9_.-]+/[a-z0-9_.-]+@[0-9]+\.[0-9]+\.[0-9]+$"
@@ -41,10 +47,10 @@ PINNED_CIMG_PYTHON_TAG = (
     "3.14.5@sha256:"
     "724637b8722b6f7f7199dfae94ba95bbd2cd14978a99d02ae6bd5c7b12c44805"  # pragma: allowlist secret
 )
-PINNED_SCORECARD_ACTIONS = [
-    "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0",
-    "ossf/scorecard-action@4eaacf0543bb3f2c246792bd56e8cdeffafb205a",
-    "github/codeql-action/upload-sarif@99df26d4f13ea111d4ec1a7dddef6063f76b97e9",
+SCORECARD_ACTIONS = [
+    "actions/checkout",
+    "ossf/scorecard-action",
+    "github/codeql-action/upload-sarif",
 ]
 
 
@@ -81,14 +87,23 @@ class RepositoryConsistencyTests(unittest.TestCase):
         ci_workflow = yaml.safe_load(
             (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         )
-        setup_python = next(
-            step
-            for step in ci_workflow["jobs"]["quality"]["steps"]
-            if step.get("name") == "Set up Python"
+        self.assertTrue(
+            any(
+                step.get("name") == "Set up Python"
+                for step in ci_workflow["jobs"]["quality"]["steps"]
+            )
         )
-        self.assertEqual(
-            setup_python["with"]["python-version"], tool_versions["python"]
-        )
+        python_versions = [
+            step["with"]["python-version"]
+            for path in sorted((REPO_ROOT / ".github/workflows").glob("*.y*ml"))
+            for job in yaml.safe_load(path.read_text(encoding="utf-8"))[
+                "jobs"
+            ].values()
+            for step in job.get("steps", [])
+            if step.get("uses", "").startswith("actions/setup-python@")
+        ]
+        self.assertGreaterEqual(len(python_versions), 4)
+        self.assertEqual(set(python_versions), {tool_versions["python"]})
 
         setup_tools = next(
             step
@@ -236,9 +251,12 @@ class RepositoryConsistencyTests(unittest.TestCase):
         action_references = [
             step["uses"] for step in scorecard["steps"] if "uses" in step
         ]
-        self.assertEqual(action_references, PINNED_SCORECARD_ACTIONS)
         for action_reference in action_references:
             self.assertRegex(action_reference, GITHUB_ACTION_SHA_PATTERN)
+        self.assertEqual(
+            [reference.partition("@")[0] for reference in action_references],
+            SCORECARD_ACTIONS,
+        )
 
         scorecard_step = next(
             step
@@ -254,11 +272,48 @@ class RepositoryConsistencyTests(unittest.TestCase):
         )
         self.assertEqual(upload_step["if"], "github.event_name != 'pull_request'")
 
+    def test_workflow_action_pins_carry_renovate_version_comments(self) -> None:
+        # Renovate reads an action's version only from a comment on the same
+        # line as its commit pin. Without one, it skips the action.
+        workflow_directory = REPO_ROOT / ".github/workflows"
+        workflow_paths = sorted(
+            [*workflow_directory.glob("*.yml"), *workflow_directory.glob("*.yaml")]
+        )
+        self.assertTrue(workflow_paths)
+        pin_count = 0
+        for path in workflow_paths:
+            with self.subTest(workflow=path.name):
+                text = path.read_text(encoding="utf-8")
+                pins = [
+                    line
+                    for line in text.splitlines()
+                    if WORKFLOW_USES_LINE_PATTERN.match(line)
+                ]
+                pin_count += len(pins)
+                for pin in pins:
+                    self.assertRegex(pin, RENOVATE_TRACKED_PIN_PATTERN)
+
+                # The line check can't see a reference written in another YAML
+                # form, so every parsed reference must also be one of the lines.
+                workflow = yaml.load(text, Loader=yaml.BaseLoader)
+                references = []
+                for job in workflow["jobs"].values():
+                    if "uses" in job:
+                        references.append(job["uses"])
+                    references.extend(
+                        step["uses"] for step in job.get("steps", []) if "uses" in step
+                    )
+                self.assertEqual(len(references), len(pins))
+                for reference in references:
+                    self.assertRegex(reference, GITHUB_ACTION_SHA_PATTERN)
+        self.assertGreater(pin_count, 0)
+
     def test_renovate_update_policy_is_explicit(self) -> None:
         configuration = json.loads(
             (REPO_ROOT / "renovate.json").read_text(encoding="utf-8")
         )
 
+        self.assertEqual(configuration["semanticCommits"], "enabled")
         self.assertEqual(configuration["timezone"], "America/Chicago")
         self.assertEqual(configuration["schedule"], ["* 8-11 * * 1"])
         self.assertEqual(configuration["prHourlyLimit"], 2)
@@ -279,14 +334,34 @@ class RepositoryConsistencyTests(unittest.TestCase):
             configuration["packageRules"],
             [
                 {
-                    "description": "Group reviewable GitHub Actions updates.",
+                    "description": (
+                        "Group GitHub Actions updates as CI changes, "
+                        "which don't release the Orb."
+                    ),
                     "matchManagers": ["github-actions"],
                     "groupName": "GitHub Actions",
+                    "semanticCommitType": "ci",
                 },
                 {
-                    "description": "Group reviewable Python updates.",
+                    "description": (
+                        "Group development requirement updates as build "
+                        "changes, which don't release the Orb."
+                    ),
                     "matchManagers": ["pip_requirements"],
+                    "matchFileNames": ["requirements-dev.txt"],
                     "groupName": "Python requirements",
+                    "semanticCommitType": "build",
+                    "semanticCommitScope": "deps-dev",
+                },
+                {
+                    "description": (
+                        "Leave workflow Python versions to the development "
+                        "tool update, which keeps them equal to .tool-versions."
+                    ),
+                    "matchManagers": ["github-actions"],
+                    "matchDepTypes": ["uses-with"],
+                    "matchDepNames": ["python"],
+                    "enabled": False,
                 },
             ],
         )
